@@ -5,7 +5,7 @@
     <!-- BepInEx.PluginInfoProps: AssemblyName is the plugin GUID (and config file name), Product the plugin name. -->
     <AssemblyName>NO_Loadouts</AssemblyName>
     <Product>NO_Loadouts</Product>
-    <Version>1.0.1</Version>
+    <Version>1.1.0</Version>
     <RootNamespace>NO_Loadouts</RootNamespace>
     <LangVersion>latest</LangVersion>
     <DebugType>none</DebugType>

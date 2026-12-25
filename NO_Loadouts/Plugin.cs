@@ -26,6 +26,9 @@ namespace NO_Loadouts
         // Section of the last flown loadout. The name comes from older versions and must stay.
         internal const string LASTFLOWN = "DEFAULT";
 
+        // Marks the game's default loadout as active. Not a section, and brackets cannot be in a preset name.
+        internal const string GAMEDEFAULT = "[Default]";
+
         private void Awake()
         {
             Cfg = Config;
@@ -71,7 +74,10 @@ namespace NO_Loadouts
             AccessTools.FieldRefAccess<AircraftSelectionMenu, LoadoutSelector>("loadoutSelector");
     }
 
-    // What a preset stores: the content of one config section.
+    // The names are config values and the start of automatic preset names.
+    internal enum LoadoutColor { Mixed, Air, Ground, Sea }
+
+    // The loadout of one config section. Color and order are separate, saving a loadout does not touch them.
     internal sealed class LoadoutData
     {
         internal const int MaxHardpoints = 20;
@@ -97,12 +103,17 @@ namespace NO_Loadouts
         private static LoadoutData _loaded;
         private static LoadoutData _current;
 
+        // The patches of LoadDefaults leave the method alone.
+        internal static bool LoadingGameDefault;
+
         internal static bool Changed => !_current.Same(_loaded);
 
         private const string ActiveKey = "ActivePreset";
         private const string SavedKey = "Saved";
         private const string FuelKey = "Fuel";
         private const string LiveryKey = "Livery";
+        private const string ColorKey = "Color";
+        private const string OrderKey = "Order";
 
         private static string HpKey(int i) => $"Hardpoint_{i}";
 
@@ -272,11 +283,51 @@ namespace NO_Loadouts
             if (flown != null && Apply(menu, flown))
                 return true;
 
-            // Otherwise the game loads what the player last changed in this menu.
-            GameManager.aircraftCustomization.Remove(def);
+            PrepareGameDefault(menu, def);
             Active = Plugin.LASTFLOWN;
             return false;
         }
+
+        // Without this LoadDefaults loads what the player last changed in this menu,
+        // and keeps the weapons on hardpoints that the default loadout does not list.
+        private static void PrepareGameDefault(AircraftSelectionMenu menu, AircraftDefinition def)
+        {
+            GameManager.aircraftCustomization.Remove(def);
+
+            foreach (WeaponSelector selector in MenuRefs.WeaponSelectors(MenuRefs.LoadoutSelectorRef(menu)))
+                selector.SetValue(null);
+        }
+
+        internal static void LoadGameDefault(AircraftSelectionMenu menu, AircraftDefinition def)
+        {
+            PrepareGameDefault(menu, def);
+            Active = Plugin.GAMEDEFAULT;
+            LoadingGameDefault = true;
+
+            try
+            {
+                MenuRefs.LoadoutSelectorRef(menu).LoadDefaults();
+            }
+            finally
+            {
+                LoadingGameDefault = false;
+            }
+
+            menu.StartCoroutine(RebuildWeaponsNextFrame(menu, MenuRefs.PreviewAircraft(menu)));
+        }
+
+        internal static LoadoutColor GetColor(AircraftDefinition def, string preset) =>
+            Get(PresetSection(def, preset), ColorKey, LoadoutColor.Mixed);
+
+        private static void SetColor(AircraftDefinition def, string preset, LoadoutColor color) =>
+            Set(PresetSection(def, preset), ColorKey, LoadoutColor.Mixed, color);
+
+        // 0: saved by a version without order.
+        private static int GetOrder(AircraftDefinition def, string preset) =>
+            Get(PresetSection(def, preset), OrderKey, 0);
+
+        private static void SetOrder(AircraftDefinition def, string preset, int order) =>
+            Set(PresetSection(def, preset), OrderKey, 0, order);
 
         internal static void LoadPreset(AircraftSelectionMenu menu, AircraftDefinition def, string preset)
         {
@@ -314,11 +365,45 @@ namespace NO_Loadouts
                 MarkLoaded(menu, def);
         }
 
-        internal static void RenamePreset(AircraftDefinition def, string from, string to)
+        internal static void SaveNewPreset(AircraftSelectionMenu menu, AircraftDefinition def, string preset, LoadoutColor color)
         {
+            List<string> presets = ListPresets(def); // The first one is Last flown.
+
+            // An overwritten preset keeps its place.
+            if (!presets.Contains(preset))
+                SetOrder(def, preset, presets.Skip(1).Select(p => GetOrder(def, p)).DefaultIfEmpty().Max() + 1);
+
+            SetColor(def, preset, color);
+            SavePreset(menu, def, preset);
+        }
+
+        // Moves the stored values, so unsaved changes in the menu stay unsaved.
+        internal static void EditPreset(AircraftDefinition def, string from, string to, LoadoutColor color)
+        {
+            SetColor(def, to, color);
+
+            if (from == to)
+            {
+                Plugin.Cfg.Save();
+                return;
+            }
+
+            bool selected = GetSelectedPreset(def) == from;
+
+            SetOrder(def, to, GetOrder(def, from));
             Write(def, to, Read(def, from));
             DeletePreset(def, from);
-            Select(def, to);
+
+            if (selected)
+            {
+                SetSelectedPreset(def, to);
+                Plugin.Cfg.Save();
+            }
+
+            if (Active == from)
+                Active = to;
+            else if (Active == to)
+                _loaded = Read(def, to); // Overwritten: the aircraft now differs from it.
 
             Plugin.Log.LogInfo($"[Presets] Renamed {from} to {to}:{def.unitName}");
         }
@@ -464,6 +549,8 @@ namespace NO_Loadouts
             Get(section, SavedKey, false);
             Get(section, FuelKey, 1f);
             Get(section, LiveryKey, "");
+            Get(section, ColorKey, LoadoutColor.Mixed);
+            Get(section, OrderKey, 0);
             
             for (var i = 0; i < 20; i++)
             {
@@ -534,7 +621,14 @@ namespace NO_Loadouts
                     rest.Add(p);
             }
 
-            rest.Sort(StringComparer.Ordinal);
+            rest = rest.OrderBy(p => GetOrder(def, p)).ThenBy(p => p, StringComparer.Ordinal).ToList();
+
+            // Give presets from older versions a fixed place, so that a new name does not move them.
+            if (rest.Any(p => GetOrder(def, p) == 0))
+            {
+                for (int i = 0; i < rest.Count; i++)
+                    SetOrder(def, rest[i], i + 1);
+            }
 
             list.AddRange(rest);
 
@@ -576,6 +670,7 @@ namespace NO_Loadouts
         static bool Prefix(LoadoutSelector __instance)
         {
             return !PresetMenuUI.TryGetMenu(__instance, out var menu, out var def) ||
+                PresetIO.LoadingGameDefault ||
                 !PresetIO.LoadOnOpen(menu, def);
         }
 
@@ -588,7 +683,7 @@ namespace NO_Loadouts
             PresetIO.MarkLoaded(menu, def);
             PresetMenuUI.Attach(menu);
 
-            Plugin.Log.LogInfo($"[Presets] Opened {def.unitName} with {PresetIO.Active}");
+            Plugin.Log.LogInfo($"[Presets] Loaded {PresetIO.Active}:{def.unitName}");
         }
     }
 
@@ -650,9 +745,10 @@ namespace NO_Loadouts
 
     internal static class PresetMenuUI
     {
-        private enum Prompt { None, SaveAsNew, Rename, Delete }
+        private enum Prompt { None, SaveAsNew, Edit, Delete }
 
-        private const float Width = 260f;
+        private const float Width = 280f;
+        private const float StripeWidth = 5f;
         private const float RightMargin = 5f;
 
         internal static AircraftSelectionMenu Menu;
@@ -662,13 +758,17 @@ namespace NO_Loadouts
         private static Action _click;
 
         private static Prompt _prompt;
+        private static string _editing = "";
         private static string _name = "";
+        private static bool _nameTyped;
+        private static LoadoutColor _color;
         private static bool _confirmOverwrite;
         private static Rect _rect = new(0, 0, Width, 200);
         private static float _desiredH;
         private static List<string> _presets = [];
+        private static Dictionary<string, LoadoutColor> _colors = [];
 
-        private static GUIStyle _window, _row, _activeRow, _title, _text, _changed, _button, _primary, _danger, _field, _line;
+        private static GUIStyle _window, _row, _presetRow, _activeRow, _form, _title, _text, _changed, _button, _defaultButton, _chip, _primary, _danger, _field, _line;
 
         // False when the mod is disabled or the selector is not in the aircraft selection menu.
         internal static bool TryGetMenu(LoadoutSelector loadSelect, out AircraftSelectionMenu menu, out AircraftDefinition def)
@@ -696,6 +796,7 @@ namespace NO_Loadouts
             if (Dirty)
             {
                 _presets = PresetIO.ListPresets(def);
+                _colors = _presets.Skip(1).ToDictionary(p => p, p => PresetIO.GetColor(def, p));
                 Dirty = false;
             }
 
@@ -717,7 +818,12 @@ namespace NO_Loadouts
 
             _window = Style(label, 0x20262B, 0xE8ECEF, 12);
             _row = Style(label, 0x2C343A, 0xE8ECEF, 7, 0x3A454D);
-            _activeRow = Style(label, 0x2F5D46, 0xE8ECEF, 7);
+            _activeRow = Style(label, 0x3B474F, 0xE8ECEF, 7);
+            _form = Style(label, 0x2C343A, 0xE8ECEF, 7);
+            _row.padding.left = _activeRow.padding.left = _form.padding.left = 7 + (int)StripeWidth;
+            _presetRow = new GUIStyle(_row) { fontStyle = FontStyle.Bold };
+            _defaultButton = new GUIStyle(_row) { padding = new RectOffset(7, 7, 2, 2), fontSize = 11 };
+            _chip = new GUIStyle(_row) { padding = new RectOffset(18, 4, 3, 3), margin = new RectOffset(1, 1, 2, 2), wordWrap = false };
             _button = Style(label, 0x46525A, 0xE8ECEF, 5, 0x5A6972);
             _primary = Style(label, 0xFFD45E, 0x20262B, 5, 0xFFE08A);
             _danger = Style(label, 0xA33C3C, 0xE8ECEF, 5, 0xBF4B4B);
@@ -768,36 +874,107 @@ namespace NO_Loadouts
             return texture;
         }
 
+        private static Color StripeColor(LoadoutColor color) => Rgb(color switch
+        {
+            LoadoutColor.Air => 0x6BB8F5,
+            LoadoutColor.Ground => 0x6CBF72,
+            LoadoutColor.Sea => 0x1D8FA8,
+            _ => 0xA3ADB4
+        });
+
+        private static void Fill(Rect rect, Color color)
+        {
+            if (Event.current.type != EventType.Repaint)
+                return;
+
+            Color previous = GUI.color;
+            GUI.color = color;
+            GUI.DrawTexture(rect, Texture2D.whiteTexture);
+            GUI.color = previous;
+        }
+
+        private static void Stripe(Color color)
+        {
+            Rect rect = GUILayoutUtility.GetLastRect();
+            Fill(new Rect(rect.x, rect.y, StripeWidth, rect.height), color);
+        }
+
+        private static void Frame(int rgb)
+        {
+            Rect rect = GUILayoutUtility.GetLastRect();
+            Color color = Rgb(rgb);
+
+            Fill(new Rect(rect.x, rect.y, rect.width, 1f), color);
+            Fill(new Rect(rect.x, rect.yMax - 1f, rect.width, 1f), color);
+            Fill(new Rect(rect.x, rect.y, 1f, rect.height), color);
+            Fill(new Rect(rect.xMax - 1f, rect.y, 1f, rect.height), color);
+        }
+
         private static void Window(AircraftSelectionMenu menu, AircraftDefinition def)
         {
             GUILayout.BeginVertical();
-            GUILayout.Label($"LOADOUTS  {def.unitName}", _title);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"LOADOUTS <color=#9AA6AE>{def.unitName}</color>", _title);
+
+            bool isDefault = PresetIO.Active == Plugin.GAMEDEFAULT;
+
+            if (GUILayout.Button("Default", _defaultButton, GUILayout.ExpandWidth(false)))
+                _click = () => PresetIO.LoadGameDefault(menu, def);
+
+            Frame(isDefault ? 0xDFE6EA : 0x64727B);
+            GUILayout.EndHorizontal();
+
+            // No row below is on the aircraft then, so show it here.
+            if (isDefault)
+                DrawActiveRow(menu, def, Plugin.GAMEDEFAULT, "Default", Rgb(0x59656D));
 
             foreach (string preset in _presets)
             {
-                string label = preset == Plugin.LASTFLOWN ? "Last flown" : preset;
+                bool lastFlown = preset == Plugin.LASTFLOWN;
+                string label = lastFlown ? "Last flown" : preset;
+                Color stripe = lastFlown ? Rgb(0x59656D) : StripeColor(_colors[preset]);
 
                 if (preset == PresetIO.Active)
                 {
-                    DrawActiveRow(menu, def, preset, label);
+                    DrawActiveRow(menu, def, preset, label, stripe);
                 }
-                else if (GUILayout.Button(label, _row))
+                else if (_prompt == Prompt.Edit && _editing == preset)
                 {
-                    _click = () =>
+                    GUILayout.BeginVertical(_form);
+                    DrawForm(menu, def);
+                    GUILayout.EndVertical();
+                    Stripe(stripe);
+                }
+                else
+                {
+                    if (GUILayout.Button(label, lastFlown ? _row : _presetRow))
                     {
-                        _prompt = Prompt.None;
-                        PresetIO.LoadPreset(menu, def, preset);
-                    };
+                        _click = () =>
+                        {
+                            if (_prompt != Prompt.Edit)
+                                _prompt = Prompt.None;
+
+                            PresetIO.LoadPreset(menu, def, preset);
+                        };
+                    }
+
+                    Stripe(stripe);
                 }
 
-                if (preset == Plugin.LASTFLOWN)
+                if (lastFlown)
                     GUILayout.Box(GUIContent.none, _line, GUILayout.Height(1f));
             }
 
             if (_prompt == Prompt.SaveAsNew)
-                DrawNamePrompt(menu, def);
+            {
+                GUILayout.BeginVertical(_form);
+                DrawForm(menu, def);
+                GUILayout.EndVertical();
+            }
             else if (GUILayout.Button("+ Save as new", _button))
-                _click = () => OpenNamePrompt(Prompt.SaveAsNew, "");
+            {
+                _click = OpenSaveAsNew;
+            }
 
             GUILayout.EndVertical();
 
@@ -809,9 +986,9 @@ namespace NO_Loadouts
             click?.Invoke();
         }
 
-        private static void DrawActiveRow(AircraftSelectionMenu menu, AircraftDefinition def, string preset, string label)
+        private static void DrawActiveRow(AircraftSelectionMenu menu, AircraftDefinition def, string preset, string label, Color stripe)
         {
-            bool named = preset != Plugin.LASTFLOWN;
+            bool named = preset != Plugin.LASTFLOWN && preset != Plugin.GAMEDEFAULT;
 
             GUILayout.BeginVertical(_activeRow);
             GUILayout.BeginHorizontal();
@@ -823,9 +1000,9 @@ namespace NO_Loadouts
             GUILayout.EndHorizontal();
             GUILayout.Label(PresetIO.Summary, _text);
 
-            if (_prompt == Prompt.Rename)
+            if (_prompt == Prompt.Edit && _editing == preset)
             {
-                DrawNamePrompt(menu, def);
+                DrawForm(menu, def);
             }
             else if (_prompt == Prompt.Delete)
             {
@@ -847,8 +1024,8 @@ namespace NO_Loadouts
             {
                 GUILayout.BeginHorizontal();
 
-                if (GUILayout.Button("Rename", _button))
-                    _click = () => OpenNamePrompt(Prompt.Rename, preset);
+                if (GUILayout.Button("Edit", _button))
+                    _click = () => OpenEdit(preset);
 
                 if (GUILayout.Button("Delete", _button))
                     _click = () => _prompt = Prompt.Delete;
@@ -857,6 +1034,8 @@ namespace NO_Loadouts
             }
 
             GUILayout.EndVertical();
+            Frame(0xDFE6EA);
+            Stripe(stripe);
         }
 
         private static void DrawDeletePrompt(AircraftSelectionMenu menu, AircraftDefinition def, string preset)
@@ -883,16 +1062,33 @@ namespace NO_Loadouts
             GUILayout.EndHorizontal();
         }
 
-        private static void DrawNamePrompt(AircraftSelectionMenu menu, AircraftDefinition def)
+        // Color, name and buttons, for a new preset and for Edit.
+        private static void DrawForm(AircraftSelectionMenu menu, AircraftDefinition def)
         {
-            bool rename = _prompt == Prompt.Rename;
-            string previous = _name;
+            GUILayout.BeginHorizontal();
 
-            GUILayout.Label("Name:", _text);
+            foreach (LoadoutColor color in Enum.GetValues(typeof(LoadoutColor)))
+            {
+                if (GUILayout.Button(color.ToString(), _chip, GUILayout.ExpandWidth(false)))
+                    _click = () => PickColor(color);
+
+                Rect rect = GUILayoutUtility.GetLastRect();
+                Fill(new Rect(rect.x + 4f, rect.center.y - 5f, 10f, 10f), StripeColor(color));
+
+                if (color == _color)
+                    Frame(0xDFE6EA);
+            }
+
+            GUILayout.EndHorizontal();
+
+            string previous = _name;
             _name = GUILayout.TextField(_name, 32, _field);
 
             if (_name != previous)
+            {
+                _nameTyped = true;
                 _click = () => _confirmOverwrite = false;
+            }
 
             string target = PresetIO.Norm(_name);
 
@@ -903,8 +1099,8 @@ namespace NO_Loadouts
 
             // An empty name and DEFAULT both mean the last flown section.
             GUI.enabled = target != Plugin.LASTFLOWN;
-            if (GUILayout.Button(_confirmOverwrite ? "Overwrite" : rename ? "Rename" : "Save", _primary))
-                _click = () => ConfirmName(menu, def, target);
+            if (GUILayout.Button(_confirmOverwrite ? "Overwrite" : _prompt == Prompt.Edit ? "OK" : "Save", _primary))
+                _click = () => ConfirmForm(menu, def, target);
             GUI.enabled = true;
 
             if (GUILayout.Button("Cancel", _button))
@@ -913,9 +1109,9 @@ namespace NO_Loadouts
             GUILayout.EndHorizontal();
         }
 
-        private static void ConfirmName(AircraftSelectionMenu menu, AircraftDefinition def, string target)
+        private static void ConfirmForm(AircraftSelectionMenu menu, AircraftDefinition def, string target)
         {
-            bool sameName = _prompt == Prompt.Rename && target == PresetIO.Active;
+            bool sameName = _prompt == Prompt.Edit && target == _editing;
 
             if (!sameName && !_confirmOverwrite && _presets.Contains(target))
             {
@@ -924,19 +1120,48 @@ namespace NO_Loadouts
             }
 
             if (_prompt == Prompt.SaveAsNew)
-                PresetIO.SavePreset(menu, def, target);
-            else if (!sameName)
-                PresetIO.RenamePreset(def, PresetIO.Active, target);
+                PresetIO.SaveNewPreset(menu, def, target, _color);
+            else
+                PresetIO.EditPreset(def, _editing, target, _color);
 
             _prompt = Prompt.None;
             Dirty = true;
         }
 
-        private static void OpenNamePrompt(Prompt prompt, string name)
+        private static void OpenSaveAsNew()
         {
-            _prompt = prompt;
-            _name = name;
+            _prompt = Prompt.SaveAsNew;
+            _nameTyped = false;
+            PickColor(LoadoutColor.Mixed);
+        }
+
+        private static void OpenEdit(string preset)
+        {
+            _prompt = Prompt.Edit;
+            _editing = _name = preset;
+            _color = _colors[preset];
             _confirmOverwrite = false;
+        }
+
+        private static void PickColor(LoadoutColor color)
+        {
+            _color = color;
+
+            if (_prompt != Prompt.SaveAsNew || _nameTyped)
+                return;
+
+            _name = NextName(color, _presets);
+            _confirmOverwrite = false;
+        }
+
+        internal static string NextName(LoadoutColor color, List<string> presets)
+        {
+            int number = 1;
+
+            while (presets.Contains($"{color} {number}"))
+                number++;
+
+            return $"{color} {number}";
         }
     }
 }
