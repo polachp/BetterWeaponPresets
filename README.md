@@ -4,6 +4,9 @@ Save your weapon loadouts in Nuclear Option and load them with one click.
 
 The mod adds a `LOADOUTS` window to the aircraft selection menu. Each aircraft has its own list of presets, and a preset stores the weapons, fuel and livery.
 
+![The LOADOUTS window for the CI-22 Cricket: Last flown, the preset Ground 1 with a green stripe, and Mixed 1 in a light frame with its weapons, fuel and the Edit and Delete buttons](docs/loadouts-window.png)
+![The same window with the Default loadout framed in its own box above Last flown, and the presets Ground 1 with a green, Mixed 1 with a gray and Air 1 with a light blue stripe](docs/default-and-colors.png)
+
 ## Features
 
 - **One-click loading:** click a preset and its weapons, fuel and livery are on the aircraft. A light frame marks the loadout that is on the aircraft now and shows its weapons and fuel.
