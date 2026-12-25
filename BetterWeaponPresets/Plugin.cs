@@ -14,7 +14,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace NO_Loadouts
+namespace BetterWeaponPresets
 {
     [BepInPlugin(MyPluginInfo.PLUGIN_GUID, MyPluginInfo.PLUGIN_NAME, MyPluginInfo.PLUGIN_VERSION)]
     public sealed class Plugin : BaseUnityPlugin
@@ -34,6 +34,9 @@ namespace NO_Loadouts
             Cfg = Config;
             Log = Logger;
 
+            // Before the first Bind, which creates the new file.
+            TakeOverOldConfig(Config);
+
             Enabled = Config.Bind(
                 "General",
                 "Enabled",
@@ -42,6 +45,21 @@ namespace NO_Loadouts
             );
 
             new Harmony(MyPluginInfo.PLUGIN_GUID).PatchAll();
+        }
+
+        // The mod was called NO_Loadouts up to 1.1.0.
+        // An error stops the mod on purpose: with an empty new file the old presets would never be taken over.
+        internal static void TakeOverOldConfig(ConfigFile config)
+        {
+            string oldPath = Path.Combine(Path.GetDirectoryName(config.ConfigFilePath), "NO_Loadouts.cfg");
+
+            if (File.Exists(config.ConfigFilePath) || !File.Exists(oldPath))
+                return;
+
+            File.Copy(oldPath, config.ConfigFilePath);
+            config.Reload();
+
+            Log.LogInfo($"Took over the presets from {oldPath}");
         }
 
         private void OnGUI()
