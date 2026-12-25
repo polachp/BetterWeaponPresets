@@ -14,11 +14,15 @@ To keep your presets, close the game and copy the old config file in `BepInEx/co
 
 ## Usage
 
-The `LOADOUTS` window is in the aircraft selection menu. Clicking a row loads that loadout: weapons, fuel and livery. The green row is the loadout that is on the aircraft, with its weapons and fuel.
+The `LOADOUTS` window is in the aircraft selection menu. Clicking a row loads that loadout: weapons, fuel and livery. The row with the light frame is the loadout that is on the aircraft, with its weapons and fuel. The presets are listed from the oldest to the newest.
+
+The stripe on the left is the color of the preset: Mixed (gray), Air (light blue), Ground (green) or Sea (dark turquoise). It is only a label. Presets from older versions are Mixed.
 
 - `Last flown`: the loadout you last took off with on this aircraft. It is saved when the aircraft spawns, and opening the menu loads it. Until you fly the aircraft, it is the game's default loadout. If it equals the preset you selected last, that preset is highlighted instead.
-- `+ Save as new`: saves what is on the aircraft now as a new preset. An existing name is overwritten only after you confirm it.
-- `Rename`, `Delete`: for the green preset. `Delete` asks for confirmation and then loads `Last flown`.
+- `+ Save as new`: saves what is on the aircraft now as a new preset. Pick a color; the name is filled in from it with the next free number (`Air 2`) until you type your own. An existing name is overwritten only after you confirm it.
+- `Edit`: changes the name and color of the framed preset, not its weapons, fuel or livery.
+- `Delete`: deletes the framed preset after you confirm it, and loads `Last flown`.
+- `Default` (top right): loads the game's default loadout of the aircraft, with a random livery as the game does. It is shown in its own box above the list and never changes a saved loadout.
 - `(changed)`: you changed weapons, fuel or livery after loading. `Save` overwrites the preset, `Undo` puts the loaded loadout back. A preset never changes without `Save`.
 
 The characters `=` `\` `"` `'` `[` `]` in a name are replaced with `_`. The name `DEFAULT` is reserved.
