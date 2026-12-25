@@ -10,8 +10,9 @@ This is a fork. Issues and PRs belong to `polachp/NO_Loadouts` (`gh ... -R polac
 - `NO_Loadouts/Plugin.cs`: all the code.
   - `Plugin`: entry point, config, `OnGUI`.
   - `MenuRefs`: access to private fields of the game's menu.
-  - `PresetIO`: saves, loads and lists presets in the config file.
-  - `Patch_*`: Harmony patches of `LoadoutSelector`.
+  - `LoadoutData`: what one preset stores.
+  - `PresetIO`: saves, loads and lists presets in the config file, and holds the state of the open menu (highlighted preset, loaded and current loadout).
+  - `Patch_*`: Harmony patches of `LoadoutSelector` and `Spawner`.
   - `PresetMenuUI`: the IMGUI window.
 
 ## Build check
@@ -42,7 +43,9 @@ In-game testing is the owner's. Every PR lists what to test in the game and what
 - **Config format:** presets are sections `[Aircraft:<unitName>:<preset>]` with the keys `Saved`, `Fuel`, `Livery` and `Hardpoint_<n>` (the weapon's `jsonKey`). Existing files must keep loading, so do not rename sections or keys, and do not change the GUID.
 - **Weapon keys** can disappear in a game update. The hardpoint then loads empty.
 - **Cargo:** a preset stores the mount (`UnitCargo`), not the vehicles in it. The game keeps those only in `GameManager.aircraftCustomization`, for the current session.
-- **`UpdateWeapons` postfix saves `DEFAULT`:** code that changes the selectors must set `PresetIO.IsApplyingPreset`, otherwise it overwrites the last used loadout.
+- **`DEFAULT` section** is the `Last flown` loadout. Only a successful `Spawner.RequestSpawnAtAirbase` may write it, never a preset load or a change in the menu. The section name stays because of old config files.
+- **Game defaults:** `LoadoutSelector.LoadDefaults` prefers `GameManager.aircraftCustomization`, the player's last change in the menu. `LoadOnOpen` removes that entry to get the real defaults.
+- **IMGUI clicks:** set `_click` instead of acting directly. A click that changes the number of controls in the middle of an event makes IMGUI throw.
 - **MonoMod.Backports:** the game does not ship it. If a package change brings it in, `$"..."` strings compile against it and throw `FileNotFoundException` at runtime. After changing packages, `grep -c MonoMod.Backports NO_Loadouts/bin/check/NO_Loadouts.dll` must print 0.
 
 ## Issue area labels

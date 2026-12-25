@@ -14,16 +14,20 @@ To keep your presets, close the game and copy the old config file in `BepInEx/co
 
 ## Usage
 
-<img width="352" height="376" alt="image" src="https://github.com/user-attachments/assets/418a7fa0-0e05-404b-bd13-eb4f3bd4779c" />
+The `LOADOUTS` window is in the aircraft selection menu. Clicking a row loads that loadout: weapons, fuel and livery. The green row is the loadout that is on the aircraft, with its weapons and fuel.
 
-- `DEFAULT` loadout is volatile, it automatically saves the last loadout you used, other loadouts are changed manually in `edit` mode.
-- `New` create a new preset with the specified name, the following characters are not allowed: `=` `\` `"` `'` `[` `]` `\r` `\n` `\t`.
-- `Apply` update the selected preset with current loadout and name.
-- `Delete` delete the selected preset, will request confirmation
+- `Last flown`: the loadout you last took off with on this aircraft. It is saved when the aircraft spawns, and opening the menu loads it. Until you fly the aircraft, it is the game's default loadout. If it equals the preset you selected last, that preset is highlighted instead.
+- `+ Save as new`: saves what is on the aircraft now as a new preset. An existing name is overwritten only after you confirm it.
+- `Rename`, `Delete`: for the green preset. `Delete` asks for confirmation and then loads `Last flown`.
+- `(changed)`: you changed weapons, fuel or livery after loading. `Save` overwrites the preset, `Undo` puts the loaded loadout back. A preset never changes without `Save`.
 
-Now compatible with Unrestricted Weapons. When loading loadouts that were made with Unrestricted Weapons active *without* it active, it will strip those hardpoints.
+The characters `=` `\` `"` `'` `[` `]` in a name are replaced with `_`. The name `DEFAULT` is reserved.
 
-For cargo containers, a preset stores only the container, not the vehicles inside it.
+With `Enabled = false` in `BepInEx/config/NO_Loadouts.cfg` the game behaves as without the mod.
+
+Compatible with Unrestricted Weapons. When loading loadouts that were made with Unrestricted Weapons active *without* it active, it will strip those hardpoints.
+
+For cargo containers, a preset stores only the container, not the vehicles inside it. A livery that your faction does not have is not applied.
 
 ## Build
 
