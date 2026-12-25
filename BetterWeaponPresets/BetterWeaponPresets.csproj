@@ -3,10 +3,10 @@
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <!-- BepInEx.PluginInfoProps: AssemblyName is the plugin GUID (and config file name), Product the plugin name. -->
-    <AssemblyName>NO_Loadouts</AssemblyName>
-    <Product>NO_Loadouts</Product>
-    <Version>1.1.0</Version>
-    <RootNamespace>NO_Loadouts</RootNamespace>
+    <AssemblyName>BetterWeaponPresets</AssemblyName>
+    <Product>Better Weapon Presets</Product>
+    <Version>1.2.0</Version>
+    <RootNamespace>BetterWeaponPresets</RootNamespace>
     <LangVersion>latest</LangVersion>
     <DebugType>none</DebugType>
     <GenerateDependencyFile>false</GenerateDependencyFile>
@@ -21,7 +21,7 @@
 
     <!-- The plain build deploys to the game. Check build: -p:OutputPath=bin/check/ -->
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <OutputPath>$(GameDirectory)/BepInEx/plugins/NO_Loadouts/</OutputPath>
+    <OutputPath>$(GameDirectory)/BepInEx/plugins/BetterWeaponPresets/</OutputPath>
   </PropertyGroup>
 
   <ItemGroup>
