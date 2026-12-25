@@ -2,13 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Reflection;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using Cysharp.Threading.Tasks;
 using HarmonyLib;
+using NuclearOption.SavedMission;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -22,7 +23,8 @@ namespace NO_Loadouts
         internal static ManualLogSource Log = null!;
         internal static ConfigEntry<bool> Enabled = null!;
 
-        internal const string DEFAULTPRESET = "DEFAULT";
+        // Section of the last flown loadout. The name comes from older versions and must stay.
+        internal const string LASTFLOWN = "DEFAULT";
 
         private void Awake()
         {
@@ -69,10 +71,33 @@ namespace NO_Loadouts
             AccessTools.FieldRefAccess<AircraftSelectionMenu, LoadoutSelector>("loadoutSelector");
     }
 
+    // What a preset stores: the content of one config section.
+    internal sealed class LoadoutData
+    {
+        internal const int MaxHardpoints = 20;
+
+        internal float Fuel = 1f;
+        internal string Livery = "";
+        internal readonly string[] Weapons = Enumerable.Repeat("", MaxHardpoints).ToArray();
+
+        // The tolerance covers the rounding of the fuel level in the config file.
+        internal bool Same(LoadoutData other) =>
+            Math.Abs(Fuel - other.Fuel) < 0.001f &&
+            Livery == other.Livery &&
+            Weapons.SequenceEqual(other.Weapons);
+    }
+
     internal static class PresetIO
     {
-        internal static bool IsApplyingPreset;
-        internal static bool IsRestoringDefaults;
+        // State of the open menu: the aircraft, the highlighted preset,
+        // the loadout right after the last load or save, and the loadout now.
+        internal static AircraftDefinition LoadedDef;
+        internal static string Active = Plugin.LASTFLOWN;
+        internal static string Summary = "";
+        private static LoadoutData _loaded;
+        private static LoadoutData _current;
+
+        internal static bool Changed => !_current.Same(_loaded);
 
         private const string ActiveKey = "ActivePreset";
         private const string SavedKey = "Saved";
@@ -81,7 +106,7 @@ namespace NO_Loadouts
 
         private static string HpKey(int i) => $"Hardpoint_{i}";
 
-        private static string Norm(string preset)
+        internal static string Norm(string preset)
         {
             preset = Regex.Replace(
                 (preset ?? "").Trim(),
@@ -90,7 +115,7 @@ namespace NO_Loadouts
             );
 
             return preset.Length == 0
-                ? Plugin.DEFAULTPRESET
+                ? Plugin.LASTFLOWN
                 : preset;
         }
         
@@ -147,150 +172,170 @@ namespace NO_Loadouts
             string preset
         ) => $"{BaseSection(def)}:{Norm(preset)}";
 
-        internal static string GetActivePreset(AircraftDefinition def) =>
-            Norm(Get(BaseSection(def), ActiveKey, Plugin.DEFAULTPRESET));
+        // The preset the player selected last. Older versions wrote DEFAULT here too.
+        internal static string GetSelectedPreset(AircraftDefinition def) =>
+            Norm(Get(BaseSection(def), ActiveKey, Plugin.LASTFLOWN));
 
-        internal static void SetActivePreset(
+        internal static void SetSelectedPreset(
             AircraftDefinition def,
             string preset
         ) => Set(
             BaseSection(def),
-            ActiveKey,Plugin.DEFAULTPRESET, Norm(preset)
+            ActiveKey,Plugin.LASTFLOWN, Norm(preset)
         );
 
         internal static bool IsSaved(AircraftDefinition def,string preset)
         {
-            if (preset == Plugin.DEFAULTPRESET)
+            if (preset == Plugin.LASTFLOWN)
                 return true;
 
             return Get(PresetSection(def, preset),SavedKey,false);
         }
 
-        internal static bool IsPresetEmpty(AircraftDefinition def,string preset)
+        internal static LoadoutData Read(AircraftDefinition def, string preset)
         {
             string section = PresetSection(def, preset);
 
-            for (int i = 0; i < 20; i++)
+            if (!Get(section, SavedKey, false))
+                return null;
+
+            var data = new LoadoutData
             {
-                string hp =Get(section, HpKey(i), "");
+                Fuel = Get(section, FuelKey, 1f),
+                Livery = Get(section, LiveryKey, "")
+            };
 
-                if (!string.IsNullOrWhiteSpace(hp))
-                    return false;
-            }
+            for (int i = 0; i < LoadoutData.MaxHardpoints; i++)
+                data.Weapons[i] = Get(section, HpKey(i), "");
 
-            return true;
+            return data;
         }
 
-        internal static void ForceVanillaDefaults(LoadoutSelector loadSelect)
+        internal static void Write(AircraftDefinition def, string preset, LoadoutData data)
         {
-            var method = typeof(LoadoutSelector).GetMethod("LoadDefaults", BindingFlags.Instance |BindingFlags.Public |BindingFlags.NonPublic);
-
-            if (method == null)
-            {
-                Plugin.Log.LogError("[Presets] Failed to find LoadDefaults");
-                return;
-            }
-
-            Patch_LoadDefaults.AllowVanilla = true;
-
-            try
-            {
-                method.Invoke(loadSelect, null);
-            }
-            finally
-            {
-                Patch_LoadDefaults.AllowVanilla = false;
-            }
-        }
-
-        internal static void SaveCurrentToPreset(AircraftSelectionMenu menu,AircraftDefinition def,string preset)
-        {
-            if (string.IsNullOrWhiteSpace(preset))
-                return;
-
-            var loadSelect = MenuRefs.LoadoutSelectorRef(menu);
-
-            if (loadSelect == null)
-                return;
-
             string section = PresetSection(def, preset);
 
             Set(section, SavedKey, false, true);
+            Set(section, FuelKey, 1f, data.Fuel);
+            Set(section, LiveryKey, "", data.Livery);
 
-            var fuelSlider = MenuRefs.FuelLevel(loadSelect);
-
-            if (fuelSlider != null)
-            {
-                Set(
-                    section,
-                    FuelKey,
-                    1f,
-                    Mathf.Clamp01(fuelSlider.value)
-                );
-            }
-
-            string liveryStr = "";
-
-            TMP_Dropdown dd = MenuRefs.LiveryDropdown(loadSelect);
-            var opts = MenuRefs.LiveryOptions(loadSelect);
-
-            if (dd != null &&
-                opts != null &&
-                (uint)dd.value < (uint)opts.Count)
-            {
-                liveryStr = opts[dd.value].Item1.ToString();
-            }
-
-            Set(section, LiveryKey, "", liveryStr);
-
-            var selectors = MenuRefs.WeaponSelectors(loadSelect);
-
-            if (selectors != null)
-            {
-                for (int i = 0; i < selectors.Count; i++)
-                {
-                    WeaponMount mount = selectors[i].GetValue();
-
-                    Set(section,HpKey(i),"",mount?.jsonKey ?? "");
-                }
-            }
+            for (int i = 0; i < LoadoutData.MaxHardpoints; i++)
+                Set(section, HpKey(i), "", data.Weapons[i]);
 
             Plugin.Cfg.Save();
         }
 
-        internal static bool LoadPreset(
-            AircraftSelectionMenu menu,
-            AircraftDefinition def,
-            string preset
-        )
+        private static LoadoutData Capture(LoadoutSelector loadSelect)
         {
-            preset = Norm(preset);
+            var data = new LoadoutData { Fuel = Mathf.Clamp01(MenuRefs.FuelLevel(loadSelect).value) };
 
-            bool applied = ApplyPreset(menu, def, preset);
+            int livery = MenuRefs.LiveryDropdown(loadSelect).value;
+            var liveries = MenuRefs.LiveryOptions(loadSelect);
 
-            Plugin.Log.LogInfo($"[Presets] Loaded {preset}:{def.unitName} " + $"{(applied ? "" : "(no saved preset yet)")}");
+            if ((uint)livery < (uint)liveries.Count)
+                data.Livery = liveries[livery].Item1.ToString();
 
-            return applied;
+            var selectors = MenuRefs.WeaponSelectors(loadSelect);
+
+            for (int i = 0; i < selectors.Count; i++)
+                data.Weapons[i] = selectors[i].GetValue()?.jsonKey ?? "";
+
+            return data;
         }
 
-        internal static bool ApplyPreset(
-            AircraftSelectionMenu menu,
-            AircraftDefinition def,
-            string preset
-        )
+        internal static void UpdateCurrent(AircraftSelectionMenu menu)
         {
-            preset = Norm(preset);
+            _current = Capture(MenuRefs.LoadoutSelectorRef(menu));
+            Summary = BuildSummary(menu);
+        }
 
-            if (string.IsNullOrWhiteSpace(preset))
-                return false;
+        // The menu now shows the active preset without changes.
+        internal static void MarkLoaded(AircraftSelectionMenu menu, AircraftDefinition def)
+        {
+            LoadedDef = def;
+            UpdateCurrent(menu);
+            _loaded = _current;
+        }
 
-            string section = PresetSection(def, preset);
+        // The menu opened. False: nothing was flown yet and the game should load its defaults.
+        internal static bool LoadOnOpen(AircraftSelectionMenu menu, AircraftDefinition def)
+        {
+            LoadoutData flown = Read(def, Plugin.LASTFLOWN);
+            string selected = GetSelectedPreset(def);
 
-            bool hasSaved = Get(section, SavedKey, false);
+            Active = flown != null &&
+                selected != Plugin.LASTFLOWN &&
+                Read(def, selected)?.Same(flown) == true
+                    ? selected
+                    : Plugin.LASTFLOWN;
 
-            if (!hasSaved)
-                return false;
+            if (flown != null && Apply(menu, flown))
+                return true;
 
+            // Otherwise the game loads what the player last changed in this menu.
+            GameManager.aircraftCustomization.Remove(def);
+            Active = Plugin.LASTFLOWN;
+            return false;
+        }
+
+        internal static void LoadPreset(AircraftSelectionMenu menu, AircraftDefinition def, string preset)
+        {
+            LoadoutData data = Read(def, preset);
+
+            if (data == null && preset == Plugin.LASTFLOWN)
+            {
+                // Without data the patches of LoadDefaults do the rest.
+                MenuRefs.LoadoutSelectorRef(menu).LoadDefaults();
+                return;
+            }
+
+            if (data == null || !Apply(menu, data))
+                return;
+
+            Select(def, preset);
+            MarkLoaded(menu, def);
+
+            Plugin.Log.LogInfo($"[Presets] Loaded {preset}:{def.unitName}");
+        }
+
+        internal static void SavePreset(AircraftSelectionMenu menu, AircraftDefinition def, string preset)
+        {
+            UpdateCurrent(menu);
+            Write(def, preset, _current);
+            Select(def, preset);
+            MarkLoaded(menu, def);
+
+            Plugin.Log.LogInfo($"[Presets] Saved {preset}:{def.unitName}");
+        }
+
+        internal static void Undo(AircraftSelectionMenu menu, AircraftDefinition def)
+        {
+            if (Apply(menu, _loaded))
+                MarkLoaded(menu, def);
+        }
+
+        internal static void RenamePreset(AircraftDefinition def, string from, string to)
+        {
+            Write(def, to, Read(def, from));
+            DeletePreset(def, from);
+            Select(def, to);
+
+            Plugin.Log.LogInfo($"[Presets] Renamed {from} to {to}:{def.unitName}");
+        }
+
+        private static void Select(AircraftDefinition def, string preset)
+        {
+            Active = preset;
+
+            if (preset == Plugin.LASTFLOWN || preset == GetSelectedPreset(def))
+                return;
+
+            SetSelectedPreset(def, preset);
+            Plugin.Cfg.Save();
+        }
+
+        private static bool Apply(AircraftSelectionMenu menu, LoadoutData data)
+        {
             var loadSelect = MenuRefs.LoadoutSelectorRef(menu);
 
             if (loadSelect == null)
@@ -306,85 +351,68 @@ namespace NO_Loadouts
             if (sets == null)
                 return false;
 
-            IsApplyingPreset = true;
+            var weaponSelectors = MenuRefs.WeaponSelectors(loadSelect);
 
-            try
+            int n = Math.Min(weaponSelectors.Count,sets.Length);
+
+            for (int i = 0; i < n; i++)
             {
-                var weaponSelectors = MenuRefs.WeaponSelectors(loadSelect);
+                string key = data.Weapons[i];
 
-                int n = Math.Min(weaponSelectors.Count,sets.Length);
+                WeaponMount resolved = null;
 
-                for (int i = 0; i < n; i++)
+                if (!string.IsNullOrEmpty(key))
                 {
-                    string key =
-                        Get(section, HpKey(i), "") ?? "";
+                    resolved = sets[i]
+                        .weaponOptions?
+                        .Find(w =>
+                            w != null &&
+                            w.jsonKey == key);
 
-                    WeaponMount resolved = null;
-
-                    if (!string.IsNullOrEmpty(key))
+                    if (resolved == null)
                     {
-                        resolved = sets[i]
-                            .weaponOptions?
-                            .Find(w =>
+                        resolved = Resources
+                            .FindObjectsOfTypeAll<WeaponMount>()
+                            .FirstOrDefault(w =>
                                 w != null &&
                                 w.jsonKey == key);
 
-                        if (resolved == null)
+                        if (resolved != null)
                         {
-                            resolved = Resources
-                                .FindObjectsOfTypeAll<WeaponMount>()
-                                .FirstOrDefault(w =>
-                                    w != null &&
-                                    w.jsonKey == key);
-
-                            if (resolved != null)
-                            {
-                                Plugin.Log.LogInfo(
-                                    $"[Presets] Resolved unrestricted weapon '{key}' globally."
-                                );
-                            }
-                        }
-
-                        if (resolved != null &&
-                            !sets[i].weaponOptions.Contains(resolved))
-                        {
-                            sets[i].weaponOptions.Add(resolved);
-
                             Plugin.Log.LogInfo(
-                                $"[Presets] Injected unrestricted weapon '{resolved.jsonKey}' into hardpoint {i}."
+                                $"[Presets] Resolved unrestricted weapon '{key}' globally."
                             );
                         }
                     }
 
-                    weaponSelectors[i].SetValue(resolved);
+                    if (resolved != null &&
+                        !sets[i].weaponOptions.Contains(resolved))
+                    {
+                        sets[i].weaponOptions.Add(resolved);
+
+                        Plugin.Log.LogInfo(
+                            $"[Presets] Injected unrestricted weapon '{resolved.jsonKey}' into hardpoint {i}."
+                        );
+                    }
                 }
 
-                loadSelect.UpdateWeapons(true);
-
-                float fuel = Get(section, FuelKey, 1f);
-
-                var fuelSlider =MenuRefs.FuelLevel(loadSelect);
-
-                if (fuelSlider != null)
-                {
-                    fuelSlider.SetValueWithoutNotify(Mathf.Clamp01(fuel));
-
-                    loadSelect.ChangeFuelLevel();
-                }
-
-                string wantLiveryKey =Get(section, LiveryKey, "") ?? "";
-
-                if (!string.IsNullOrEmpty(wantLiveryKey))
-                {
-                    menu.StartCoroutine(ApplyLiveryNextFrame(loadSelect,wantLiveryKey));
-                }
-
-                menu.StartCoroutine(RebuildWeaponsNextFrame(menu,preview));
+                weaponSelectors[i].SetValue(resolved);
             }
-            finally
+
+            loadSelect.UpdateWeapons(true);
+
+            var fuelSlider =MenuRefs.FuelLevel(loadSelect);
+
+            if (fuelSlider != null)
             {
-                IsApplyingPreset = false;
+                fuelSlider.SetValueWithoutNotify(Mathf.Clamp01(data.Fuel));
+
+                loadSelect.ChangeFuelLevel();
             }
+
+            ApplyLivery(loadSelect, data.Livery);
+
+            menu.StartCoroutine(RebuildWeaponsNextFrame(menu,preview));
 
             return true;
         }
@@ -406,34 +434,27 @@ namespace NO_Loadouts
             method?.Invoke(menu, null);
         }
 
-        internal static System.Collections.IEnumerator ApplyLiveryNextFrame(LoadoutSelector loadSelect,string wantLiveryKey)
+        private static void ApplyLivery(LoadoutSelector loadSelect, string wantLiveryKey)
         {
-            yield return null;
-
-            TMP_Dropdown dd = MenuRefs.LiveryDropdown(loadSelect);
-
             var opts = MenuRefs.LiveryOptions(loadSelect);
 
-            if (dd == null || opts == null || opts.Count == 0)
-            {
-                yield break;
-            }
+            if (opts.Count == 0)
+                return;
 
-            int idx =
-                opts.FindIndex(o => o.Item1.ToString() == wantLiveryKey);
+            int idx = opts.FindIndex(o => o.Item1.ToString() == wantLiveryKey);
 
-            if (idx >= 0 && idx < opts.Count)
-            {
-                dd.SetValueWithoutNotify(idx);
-                loadSelect.SelectLivery();
-            }
+            // The other faction's liveries are not offered: keep the one the dropdown shows.
+            if (idx >= 0)
+                MenuRefs.LiveryDropdown(loadSelect).SetValueWithoutNotify(idx);
+
+            loadSelect.SelectLivery();
         }
 
         internal static void DeletePreset(AircraftDefinition def, string preset )
         {
             preset = preset?.Trim();
 
-            if (string.IsNullOrWhiteSpace(preset) || preset == Plugin.DEFAULTPRESET)
+            if (string.IsNullOrWhiteSpace(preset) || preset == Plugin.LASTFLOWN)
             {
                 return;
             }
@@ -457,9 +478,9 @@ namespace NO_Loadouts
                 }
             }
 
-            if (string.Equals(GetActivePreset(def),preset,StringComparison.Ordinal))
+            if (string.Equals(GetSelectedPreset(def),preset,StringComparison.Ordinal))
             {
-                SetActivePreset(def, Plugin.DEFAULTPRESET);
+                SetSelectedPreset(def, Plugin.LASTFLOWN);
             }
 
             Plugin.Cfg.Save();
@@ -470,7 +491,7 @@ namespace NO_Loadouts
         {
             HashSet<string> names = new(StringComparer.Ordinal)
             {
-                    Plugin.DEFAULTPRESET
+                    Plugin.LASTFLOWN
             };
 
             try
@@ -500,13 +521,13 @@ namespace NO_Loadouts
             {
             }
 
-            List<string> list = new() { Plugin.DEFAULTPRESET };
+            List<string> list = new() { Plugin.LASTFLOWN };
 
             List<string> rest = new();
 
             foreach (string p in names)
             {
-                if (p == Plugin.DEFAULTPRESET)
+                if (p == Plugin.LASTFLOWN)
                     continue;
 
                 if (IsSaved(def, p))
@@ -520,457 +541,402 @@ namespace NO_Loadouts
             return list;
         }
 
-        internal static string ResolveWeaponName(AircraftSelectionMenu menu,string jsonKey)
+        private static string BuildSummary(AircraftSelectionMenu menu)
         {
-            if (string.IsNullOrEmpty(jsonKey))
-                return null;
-
-            var aircraft =
-                MenuRefs.PreviewAircraft(menu);
-
-            if (aircraft?.weaponManager == null)
-                return jsonKey;
-
-            var sets = aircraft.weaponManager.hardpointSets;
-
-            if (sets == null)
-                return jsonKey;
-
-            foreach (var set in sets)
-            {
-                if (set?.weaponOptions == null)
-                    continue;
-
-                var match =
-                    set.weaponOptions.FirstOrDefault(w => w != null &&w.jsonKey == jsonKey);
-
-                if (match != null)
-                    return match.mountName;
-            }
-
-            return jsonKey;
-        }
-
-        internal static string BuildPresetTooltip(AircraftSelectionMenu menu, AircraftDefinition def, string preset
-        )
-        {
-            preset = Norm(preset);
-
-            string section = PresetSection(def, preset);
-
-            if (!Get(section, SavedKey, false))
-            {
-                return preset == Plugin.DEFAULTPRESET
-                    ? "Current live loadout (auto-saved)"
-                    : "No saved data";
-            }
-
-            StringBuilder sb = new();
-
-            sb.AppendLine($"Preset: {preset}");
-
-            float fuel = Get(section, FuelKey, 1f);
-
-            sb.AppendLine($"Fuel: {(int)(fuel * 100f)}%");
-
-            string livery =
-                Get(section, LiveryKey, "");
-
-            if (!string.IsNullOrEmpty(livery))
-            {
-                sb.AppendLine($"Livery: {livery}");
-            }
-
+            var selectors = MenuRefs.WeaponSelectors(MenuRefs.LoadoutSelectorRef(menu));
+            var sets = MenuRefs.PreviewAircraft(menu).weaponManager.hardpointSets;
             var counts = new Dictionary<string, int>();
 
-            for (int i = 0; i < 20; i++)
+            for (int i = 0; i < selectors.Count; i++)
             {
-                string key =
-                    Get<string>(section,HpKey(i),"");
+                WeaponMount mount = selectors[i].GetValue();
 
-                if (string.IsNullOrEmpty(key))
+                if (mount == null)
                     continue;
 
-                if (!counts.ContainsKey(key))
-                    counts[key] = 0;
+                // Missiles and bombs: count the rounds. mountName has the rounds of one mount in it.
+                bool rounds = mount.info != null && mount.info.weaponPrefab != null && mount.ammo > 0;
+                string name = rounds ? mount.info.weaponName : mount.mountName;
 
-                counts[key]++;
+                counts.TryGetValue(name, out int count);
+                counts[name] = count + sets[i].hardpoints.Count * (rounds ? mount.ammo : 1);
             }
 
-            if (counts.Count == 0)
-            {
-                sb.AppendLine("Weapons: None");
-            }
-            else
-            {
-                sb.AppendLine("Weapons:");
+            string weapons = counts.Count == 0
+                ? "No weapons"
+                : string.Join("\n", counts.Select(c => c.Value == 1 ? c.Key : $"{c.Value}x {c.Key}"));
 
-                foreach (var kv in counts.OrderByDescending(k => k.Value))
-                {
-                    string displayName = ResolveWeaponName(menu, kv.Key);
-                    sb.AppendLine($"{displayName} x{kv.Value}");
-                }
-            }
-
-            return sb.ToString();
+            return $"{weapons}\nFuel {Mathf.RoundToInt(_current.Fuel * 100f)} %";
         }
     }
 
     [HarmonyPatch(typeof(LoadoutSelector), "LoadDefaults")]
     internal static class Patch_LoadDefaults
     {
-        internal static bool AllowVanilla;
-
-        static bool Prefix()
+        static bool Prefix(LoadoutSelector __instance)
         {
-            if (PresetIO.IsRestoringDefaults)
-                return true;
-
-            return AllowVanilla;
+            return !PresetMenuUI.TryGetMenu(__instance, out var menu, out var def) ||
+                !PresetIO.LoadOnOpen(menu, def);
         }
 
+        // Runs also when the prefix skipped the game's method.
         static void Postfix(LoadoutSelector __instance)
         {
-            if (!Plugin.Enabled.Value)
+            if (!PresetMenuUI.TryGetMenu(__instance, out var menu, out var def))
                 return;
 
-            var menu =
-                __instance.GetComponentInParent<AircraftSelectionMenu>();
-
-            if (menu == null)
-                return;
-
+            PresetIO.MarkLoaded(menu, def);
             PresetMenuUI.Attach(menu);
 
-            var def = menu.GetSelectedType();
-
-            if (def == null)
-                return;
-
-            bool empty = PresetIO.IsPresetEmpty(def,Plugin.DEFAULTPRESET);
-
-            if (empty)
-            {
-                if (PresetIO.IsRestoringDefaults)
-                {
-                    Plugin.Log.LogWarning($"[Presets] Prevented recursive default restore for {def.unitName}");
-
-                    return;
-                }
-
-                try
-                {
-                    PresetIO.IsRestoringDefaults = true;
-                    Plugin.Log.LogInfo($"[Presets] DEFAULT empty for {def.unitName}, restoring vanilla defaults");
-                    PresetIO.ForceVanillaDefaults(__instance);
-                    PresetIO.SaveCurrentToPreset(menu,def,Plugin.DEFAULTPRESET);
-                }
-                finally
-                {
-                    PresetIO.IsRestoringDefaults = false;
-                }
-
-                return;
-            }
-
-
-            PresetIO.LoadPreset(menu,def,Plugin.DEFAULTPRESET);
+            Plugin.Log.LogInfo($"[Presets] Opened {def.unitName} with {PresetIO.Active}");
         }
     }
 
-    [HarmonyPatch(typeof(LoadoutSelector), "UpdateWeapons")]
-    internal static class Patch_AutoSave_Default
+    [HarmonyPatch]
+    internal static class Patch_LoadoutChanged
     {
+        static IEnumerable<MethodBase> TargetMethods() => new[]
+        {
+            AccessTools.Method(typeof(LoadoutSelector), nameof(LoadoutSelector.UpdateWeapons)),
+            AccessTools.Method(typeof(LoadoutSelector), nameof(LoadoutSelector.ChangeFuelLevel)),
+            AccessTools.Method(typeof(LoadoutSelector), nameof(LoadoutSelector.SelectLivery))
+        };
+
         static void Postfix(LoadoutSelector __instance)
         {
-            AutoSave(__instance);
+            if (PresetMenuUI.TryGetMenu(__instance, out var menu, out _))
+                PresetIO.UpdateCurrent(menu);
         }
+    }
 
-        internal static void AutoSave(LoadoutSelector __instance)
+    [HarmonyPatch(typeof(Spawner), "RequestSpawnAtAirbase")]
+    internal static class Patch_SaveLastFlown
+    {
+        static void Postfix(ref UniTask<bool> __result, AircraftDefinition definition, LiveryKey livery, Loadout playerLoadout, float fuelLevel)
         {
             if (!Plugin.Enabled.Value)
                 return;
 
-            if (PresetIO.IsApplyingPreset)
-                return;
+            var data = new LoadoutData { Fuel = fuelLevel, Livery = $"{livery}" };
 
-            var menu = __instance.GetComponentInParent<AircraftSelectionMenu>();
+            for (int i = 0; i < playerLoadout.mounts.Count; i++)
+                data.Weapons[i] = playerLoadout.mounts[i].WeaponMount?.jsonKey ?? "";
 
-            if (menu == null)
-                return;
+            __result = SaveWhenSpawned(__result, definition, data);
+        }
 
-            var def = menu.GetSelectedType();
+        // The server can refuse the spawn, so save only after it answers.
+        internal static async UniTask<bool> SaveWhenSpawned(UniTask<bool> spawn, AircraftDefinition def, LoadoutData data)
+        {
+            bool spawned = await spawn;
 
-            if (def == null)
-                return;
-
-            var selectors = MenuRefs.WeaponSelectors(__instance);
-
-            if (selectors == null || selectors.Count == 0)
+            if (spawned)
             {
-                return;
+                try
+                {
+                    PresetIO.Write(def, Plugin.LASTFLOWN, data);
+                    Plugin.Log.LogInfo($"[Presets] Saved last flown:{def.unitName}");
+                }
+                catch (Exception e)
+                {
+                    // A failed save must not keep the menu open after the spawn.
+                    Plugin.Log.LogError($"[Presets] Failed to save last flown: {e}");
+                }
             }
 
-            if (!selectors.Any(s => s.GetValue() != null))
-                return;
-
-            PresetIO.SaveCurrentToPreset(menu, def, Plugin.DEFAULTPRESET);
-
-            Plugin.Log.LogInfo("Auto-saved last used.");
-        }
-    }
-
-    [HarmonyPatch(typeof(LoadoutSelector), "ChangeFuelLevel")]
-    internal static class Patch_AutoSave_Fuel
-    {
-        static void Postfix(LoadoutSelector __instance)
-        {
-            Patch_AutoSave_Default.AutoSave(__instance);
-        }
-    }
-
-    [HarmonyPatch(typeof(LoadoutSelector), "SelectLivery")]
-    internal static class Patch_AutoSave_Livery
-    {
-        static void Postfix(LoadoutSelector __instance)
-        {
-            Patch_AutoSave_Default.AutoSave(__instance);
+            return spawned;
         }
     }
 
     internal static class PresetMenuUI
     {
+        private enum Prompt { None, SaveAsNew, Rename, Delete }
+
+        private const float Width = 260f;
+        private const float RightMargin = 5f;
+
         internal static AircraftSelectionMenu Menu;
         internal static bool Dirty;
 
-        private static bool _edit;
-        private static string _selected = "";
-        private static string _name = "";
-        private static bool _confirmDelete;
+        // Runs at the end of the window: IMGUI throws if a click changes the layout in the middle of an event.
+        private static Action _click;
 
-        private static Rect _rect = new(10, 10, 220, 200);
-        private static float right_Padding = 5f;
+        private static Prompt _prompt;
+        private static string _name = "";
+        private static bool _confirmOverwrite;
+        private static Rect _rect = new(0, 0, Width, 200);
         private static float _desiredH;
-        private static string _cachedUnitName = "";
         private static List<string> _presets = [];
 
-        private static string _currentTooltip = "";
+        private static GUIStyle _window, _row, _activeRow, _title, _text, _changed, _button, _primary, _danger, _field, _line;
+
+        // False when the mod is disabled or the selector is not in the aircraft selection menu.
+        internal static bool TryGetMenu(LoadoutSelector loadSelect, out AircraftSelectionMenu menu, out AircraftDefinition def)
+        {
+            menu = Plugin.Enabled.Value ? loadSelect.GetComponentInParent<AircraftSelectionMenu>() : null;
+            def = menu != null && MenuRefs.PreviewAircraft(menu) != null ? menu.GetSelectedType() : null;
+            return def != null;
+        }
 
         internal static void Attach(AircraftSelectionMenu menu)
         {
             Menu = menu;
             Dirty = true;
+            _prompt = Prompt.None;
         }
 
         internal static void Draw()
         {
             AircraftSelectionMenu menu = Menu;
-            if (menu == null || !menu.isActiveAndEnabled) return;
+            if (menu == null || !menu.isActiveAndEnabled || MenuRefs.PreviewAircraft(menu) == null) return;
 
             AircraftDefinition def = menu.GetSelectedType();
-            if (def == null) return;
+            if (def == null || def != PresetIO.LoadedDef) return;
 
-            if (Dirty || _cachedUnitName != def.unitName)
+            if (Dirty)
             {
-                _cachedUnitName = def.unitName;
                 _presets = PresetIO.ListPresets(def);
                 Dirty = false;
-
-                string active = PresetIO.GetActivePreset(def);
-                string wanted = !string.IsNullOrWhiteSpace(_selected) ? _selected : active;
-
-                int idx = _presets.IndexOf(wanted);
-                if (idx < 0) idx = 0;
-
-                _selected = _presets.Count > 0 ? _presets[Mathf.Clamp(idx, 0, _presets.Count - 1)] : "";
-                if (!_edit) _name = _selected;
             }
+
+            CreateStyles();
 
             _rect.height = _desiredH;
             _rect.y = Screen.height * 0.2f;
+            _rect.x = Screen.width - Width - RightMargin;
 
-            _rect.width = _edit ? 320f : 180f;
-            _rect.x = Screen.width - _rect.width - right_Padding;
-
-            _rect = GUI.Window(2082, _rect, _ => Window(menu, def), "NO_Loadouts");
-            DrawTooltip();
+            GUI.Window(2082, _rect, _ => Window(menu, def), GUIContent.none, _window);
         }
 
-        private static void DrawTooltip()
+        private static void CreateStyles()
         {
-            if (string.IsNullOrEmpty(_currentTooltip))
+            if (_window != null && _window.normal.background != null)
                 return;
 
-            GUI.depth = -1000; // force on top
+            GUIStyle label = GUI.skin.label;
 
-            Vector2 mouse = Event.current.mousePosition;
-            mouse = GUIUtility.GUIToScreenPoint(mouse);
+            _window = Style(label, 0x20262B, 0xE8ECEF, 12);
+            _row = Style(label, 0x2C343A, 0xE8ECEF, 7, 0x3A454D);
+            _activeRow = Style(label, 0x2F5D46, 0xE8ECEF, 7);
+            _button = Style(label, 0x46525A, 0xE8ECEF, 5, 0x5A6972);
+            _primary = Style(label, 0xFFD45E, 0x20262B, 5, 0xFFE08A);
+            _danger = Style(label, 0xA33C3C, 0xE8ECEF, 5, 0xBF4B4B);
+            _button.alignment = _primary.alignment = _danger.alignment = TextAnchor.MiddleCenter;
+            _field = Style(GUI.skin.textField, 0x11161A, 0xE8ECEF, 5);
+            _line = Style(label, 0x3D474E, 0xE8ECEF, 0);
+            _line.margin = new RectOffset(0, 0, 6, 6);
 
-            Vector2 size = GUI.skin.box.CalcSize(new GUIContent(_currentTooltip));
+            _text = new GUIStyle(label) { wordWrap = true };
+            _text.normal.textColor = _text.hover.textColor = Rgb(0xE8ECEF);
+            _title = new GUIStyle(_text) { fontStyle = FontStyle.Bold };
+            _changed = new GUIStyle(_text) { wordWrap = false };
+            _changed.normal.textColor = _changed.hover.textColor = Rgb(0xFFD45E);
+        }
 
-            Rect rect = new Rect(
-                mouse.x - size.x - 15f,
-                mouse.y + 15f,
-                size.x + 10f,
-                size.y + 6f
-            );
+        private static Color Rgb(int rgb) =>
+            new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255);
 
-            GUI.color = new Color(1f, 1f, 1f, 2f);
+        private static GUIStyle Style(GUIStyle source, int background, int text, int padding, int? hover = null)
+        {
+            var style = new GUIStyle(source)
+            {
+                padding = new RectOffset(padding, padding, padding, padding),
+                border = new RectOffset(),
+                wordWrap = true
+            };
 
-            GUI.Box(rect, _currentTooltip);
+            GUIStyleState[] states = { style.normal, style.hover, style.active, style.focused, style.onNormal, style.onHover, style.onActive, style.onFocused };
+            Texture2D normal = Solid(background);
+            Texture2D hovered = hover == null ? normal : Solid(hover.Value);
+
+            foreach (GUIStyleState state in states)
+            {
+                state.background = normal;
+                state.textColor = Rgb(text);
+            }
+
+            style.hover.background = style.active.background = hovered;
+            return style;
+        }
+
+        private static Texture2D Solid(int rgb)
+        {
+            // Without the flags Unity would unload the texture with the scene.
+            var texture = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
+            texture.SetPixel(0, 0, Rgb(rgb));
+            texture.Apply();
+            return texture;
         }
 
         private static void Window(AircraftSelectionMenu menu, AircraftDefinition def)
         {
-            string active = PresetIO.GetActivePreset(def);
-            string focus = string.IsNullOrWhiteSpace(_selected) ? active : _selected;
-
             GUILayout.BeginVertical();
+            GUILayout.Label($"LOADOUTS  {def.unitName}", _title);
 
-            for (int i = 0; i < _presets.Count; i++)
+            foreach (string preset in _presets)
             {
-                string p = _presets[i];
-                bool isFocus = string.Equals(p, focus, StringComparison.Ordinal);
-                GUIStyle style = isFocus ? GUI.skin.label : GUI.skin.button;
-                
-                GUIContent loadoutContent = new GUIContent(p, $"PresetTooltip:{i}");
+                string label = preset == Plugin.LASTFLOWN ? "Last flown" : preset;
 
-                if (GUILayout.Button(loadoutContent, style))
+                if (preset == PresetIO.Active)
                 {
-                    PresetIO.LoadPreset(menu, def, p);
-
-                    _selected = _name = focus = p;
-
-                    _confirmDelete = false;
+                    DrawActiveRow(menu, def, preset, label);
                 }
+                else if (GUILayout.Button(label, _row))
+                {
+                    _click = () =>
+                    {
+                        _prompt = Prompt.None;
+                        PresetIO.LoadPreset(menu, def, preset);
+                    };
+                }
+
+                if (preset == Plugin.LASTFLOWN)
+                    GUILayout.Box(GUIContent.none, _line, GUILayout.Height(1f));
             }
 
-            GUILayout.Space(6);
+            if (_prompt == Prompt.SaveAsNew)
+                DrawNamePrompt(menu, def);
+            else if (GUILayout.Button("+ Save as new", _button))
+                _click = () => OpenNamePrompt(Prompt.SaveAsNew, "");
 
-            if (!_edit)
+            GUILayout.EndVertical();
+
+            if (Event.current.type == EventType.Repaint)
+                _desiredH = GUILayoutUtility.GetLastRect().yMax + _window.padding.bottom;
+
+            Action click = _click;
+            _click = null;
+            click?.Invoke();
+        }
+
+        private static void DrawActiveRow(AircraftSelectionMenu menu, AircraftDefinition def, string preset, string label)
+        {
+            bool named = preset != Plugin.LASTFLOWN;
+
+            GUILayout.BeginVertical(_activeRow);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(label, _title);
+
+            if (PresetIO.Changed)
+                GUILayout.Label("(changed)", _changed, GUILayout.ExpandWidth(false));
+
+            GUILayout.EndHorizontal();
+            GUILayout.Label(PresetIO.Summary, _text);
+
+            if (_prompt == Prompt.Rename)
+            {
+                DrawNamePrompt(menu, def);
+            }
+            else if (_prompt == Prompt.Delete)
+            {
+                DrawDeletePrompt(menu, def, preset);
+            }
+            else if (PresetIO.Changed)
             {
                 GUILayout.BeginHorizontal();
-                GUILayout.FlexibleSpace();
-                GUIContent editContent = new GUIContent("Edit", "Edit, create, or delete loadout presets");
 
-                if (GUILayout.Button(editContent, GUILayout.Width(70f)))
-                {
-                    _edit = true;
-                    _selected = _name = active;
-                    _confirmDelete = false;
-                }
+                if (named && GUILayout.Button("Save", _primary))
+                    _click = () => PresetIO.SavePreset(menu, def, preset);
+
+                if (GUILayout.Button("Undo", _button))
+                    _click = () => PresetIO.Undo(menu, def);
 
                 GUILayout.EndHorizontal();
             }
-            else
+            else if (named)
             {
                 GUILayout.BeginHorizontal();
 
-                GUILayout.Label("Name:", GUILayout.ExpandWidth(false));
+                if (GUILayout.Button("Rename", _button))
+                    _click = () => OpenNamePrompt(Prompt.Rename, preset);
 
-                var prevName = _name;
-                _name = GUILayout.TextField(_name ?? "", 32, GUILayout.ExpandWidth(true));
-                if (_confirmDelete && prevName != _name) _confirmDelete = false;
-                GUILayout.EndHorizontal();
-
-                GUILayout.BeginHorizontal();
-
-                if (GUILayout.Button("New"))
-                {
-                    string name = (_name ?? "").Trim();
-                    if (name.Length != 0 && name != Plugin.DEFAULTPRESET)
-                    {
-                        PresetIO.SetActivePreset(def, name);
-                        PresetIO.SaveCurrentToPreset(menu, def, name);
-
-                        _selected = _name = name;
-                        _confirmDelete = false;
-                        Dirty = true;
-
-                        Plugin.Log.LogInfo($"[Presets] Saved (new) {def.unitName} / {name}");
-                    }
-                }
-
-                GUI.enabled = !string.IsNullOrWhiteSpace(_selected) && _selected != Plugin.DEFAULTPRESET;
-
-                if (GUILayout.Button("Apply"))
-                {
-                    string current = (_selected ?? "").Trim();
-                    string requested = (_name ?? "").Trim();
-                    string target = requested.Length != 0 ? requested : current;
-
-                    if (current.Length != 0 && target.Length != 0)
-                    {
-                        PresetIO.SetActivePreset(def, target);
-                        PresetIO.SaveCurrentToPreset(menu, def, target);
-
-                        if (!string.Equals(current, target, StringComparison.Ordinal))
-                        {
-                            if (current != Plugin.DEFAULTPRESET)
-                                PresetIO.DeletePreset(def, current);
-
-                            _selected = _name = target;
-                            Dirty = true;
-                        }
-
-                        _confirmDelete = false;
-                        Plugin.Log.LogInfo($"[Presets] Saved {def.unitName}:{target}");
-                    }
-                }
-
-                GUI.enabled = !string.IsNullOrWhiteSpace(_selected) && _selected != Plugin.DEFAULTPRESET;
-
-                if (GUILayout.Button(_confirmDelete ? "Confirm" : "Delete"))
-                {
-                    if (!_confirmDelete) _confirmDelete = true;
-                    else
-                    {
-                        PresetIO.DeletePreset(def, _selected);
-
-                        Plugin.Log.LogInfo($"[Presets] Deleted {def.unitName} / {_selected}");
-
-                        _selected = "";
-                        _name = "";
-                        _confirmDelete = false;
-                        Dirty = true;
-                    }
-                }
-
-                GUI.enabled = true;
-
-                GUILayout.EndHorizontal();
-
-                GUILayout.BeginHorizontal();
-                GUILayout.FlexibleSpace();
-
-                if (GUILayout.Button("Done", GUILayout.Width(70f)))
-                {
-                    _edit = false;
-                    _confirmDelete = false;
-                }
+                if (GUILayout.Button("Delete", _button))
+                    _click = () => _prompt = Prompt.Delete;
 
                 GUILayout.EndHorizontal();
             }
 
             GUILayout.EndVertical();
-            
-            
-            if (Event.current.type == EventType.Repaint)
+        }
+
+        private static void DrawDeletePrompt(AircraftSelectionMenu menu, AircraftDefinition def, string preset)
+        {
+            GUILayout.Label($"Delete '{preset}' and load Last flown?", _text);
+            GUILayout.BeginHorizontal();
+
+            if (GUILayout.Button("Delete", _danger))
             {
-                _desiredH = Mathf.Max(80, GUILayoutUtility.GetLastRect().yMax + 22);
-                var tooltip = GUI.tooltip;
-                const string prefix = "PresetTooltip:";
-                if (tooltip.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(tooltip.Substring(prefix.Length), out var index) &&
-                    (uint)index < (uint)_presets.Count)
+                _click = () =>
                 {
-                    _currentTooltip = PresetIO.BuildPresetTooltip(menu, def, _presets[index]);
-                }
-                else
-                {
-                    _currentTooltip = tooltip;
-                }
+                    _prompt = Prompt.None;
+                    Dirty = true;
+                    PresetIO.DeletePreset(def, preset);
+                    PresetIO.LoadPreset(menu, def, Plugin.LASTFLOWN);
+
+                    Plugin.Log.LogInfo($"[Presets] Deleted {preset}:{def.unitName}");
+                };
             }
 
+            if (GUILayout.Button("Cancel", _button))
+                _click = () => _prompt = Prompt.None;
+
+            GUILayout.EndHorizontal();
+        }
+
+        private static void DrawNamePrompt(AircraftSelectionMenu menu, AircraftDefinition def)
+        {
+            bool rename = _prompt == Prompt.Rename;
+            string previous = _name;
+
+            GUILayout.Label("Name:", _text);
+            _name = GUILayout.TextField(_name, 32, _field);
+
+            if (_name != previous)
+                _click = () => _confirmOverwrite = false;
+
+            string target = PresetIO.Norm(_name);
+
+            if (_confirmOverwrite)
+                GUILayout.Label($"'{target}' already exists. Overwrite it?", _text);
+
+            GUILayout.BeginHorizontal();
+
+            // An empty name and DEFAULT both mean the last flown section.
+            GUI.enabled = target != Plugin.LASTFLOWN;
+            if (GUILayout.Button(_confirmOverwrite ? "Overwrite" : rename ? "Rename" : "Save", _primary))
+                _click = () => ConfirmName(menu, def, target);
+            GUI.enabled = true;
+
+            if (GUILayout.Button("Cancel", _button))
+                _click = () => _prompt = Prompt.None;
+
+            GUILayout.EndHorizontal();
+        }
+
+        private static void ConfirmName(AircraftSelectionMenu menu, AircraftDefinition def, string target)
+        {
+            bool sameName = _prompt == Prompt.Rename && target == PresetIO.Active;
+
+            if (!sameName && !_confirmOverwrite && _presets.Contains(target))
+            {
+                _confirmOverwrite = true;
+                return;
+            }
+
+            if (_prompt == Prompt.SaveAsNew)
+                PresetIO.SavePreset(menu, def, target);
+            else if (!sameName)
+                PresetIO.RenamePreset(def, PresetIO.Active, target);
+
+            _prompt = Prompt.None;
+            Dirty = true;
+        }
+
+        private static void OpenNamePrompt(Prompt prompt, string name)
+        {
+            _prompt = prompt;
+            _name = name;
+            _confirmOverwrite = false;
         }
     }
 }
