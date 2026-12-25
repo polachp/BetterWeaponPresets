@@ -13,7 +13,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace LoadoutPresets
+namespace NO_Loadouts
 {
     [BepInPlugin(MyPluginInfo.PLUGIN_GUID, MyPluginInfo.PLUGIN_NAME, MyPluginInfo.PLUGIN_VERSION)]
     public sealed class Plugin : BaseUnityPlugin
@@ -792,7 +792,7 @@ namespace LoadoutPresets
             _rect.width = _edit ? 320f : 180f;
             _rect.x = Screen.width - _rect.width - right_Padding;
 
-            _rect = GUI.Window(2082, _rect, _ => Window(menu, def), "Loadout Presets");
+            _rect = GUI.Window(2082, _rect, _ => Window(menu, def), "NO_Loadouts");
             DrawTooltip();
         }
 

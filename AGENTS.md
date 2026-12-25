@@ -1,0 +1,50 @@
+# NO_Loadouts: instructions for agents
+
+BepInEx 5 / Harmony mod for the game Nuclear Option: a window with loadout presets in the aircraft selection menu. `README.md` describes the features. Code and documents are in English.
+
+This is a fork. Issues and PRs belong to `polachp/NO_Loadouts` (`gh ... -R polachp/NO_Loadouts`), never to the upstream repos.
+
+## Layout
+
+- `NO_Loadouts/NO_Loadouts.csproj`: the only project. `AssemblyName` is also the plugin GUID and the config file name, `Product` is the plugin name, `Version` is the only place with the version.
+- `NO_Loadouts/Plugin.cs`: all the code.
+  - `Plugin`: entry point, config, `OnGUI`.
+  - `MenuRefs`: access to private fields of the game's menu.
+  - `PresetIO`: saves, loads and lists presets in the config file.
+  - `Patch_*`: Harmony patches of `LoadoutSelector`.
+  - `PresetMenuUI`: the IMGUI window.
+
+## Build check
+
+From the repo root:
+
+```
+dotnet build NO_Loadouts/NO_Loadouts.csproj -c Release -p:OutputPath=bin/check/
+```
+
+It resolves the game and Unity references from the installed game and writes only to `NO_Loadouts/bin/` and `NO_Loadouts/obj/` (both ignored by git). It must end with 0 errors. Warning MSB3277 about `System.IO.Compression` is expected. There are no automated tests.
+
+## Deploy
+
+The same command without `-p:OutputPath` writes `BepInEx/plugins/NO_Loadouts/NO_Loadouts.dll` in the game folder. The game must not be running, because it locks the DLL. Do not redirect the output with `GameDirectory`: the references are resolved from it.
+
+## Unattended agents must not
+
+- deploy to the game folder or write anything else there (never leave out `-p:OutputPath`),
+- start the game,
+- edit the game's config files (`BepInEx/config/`).
+
+In-game testing is the owner's. Every PR lists what to test in the game and what could not be verified.
+
+## Pitfalls
+
+- **Names given as strings:** the compiler does not check `[HarmonyPatch(..., "Name")]`, `FieldRefAccess("name")` and `GetMethod("Name")`. After a game update verify each one in the installed DLL: `C:/Development/NuclearOption/_dl/tools/ilspycmd.exe -t LoadoutSelector "<game>/NuclearOption_Data/Managed/Assembly-CSharp.dll"`, and the same for `AircraftSelectionMenu`. The decompiled file in `_dl/decomp` can be older than the installed game.
+- **Config format:** presets are sections `[Aircraft:<unitName>:<preset>]` with the keys `Saved`, `Fuel`, `Livery` and `Hardpoint_<n>` (the weapon's `jsonKey`). Existing files must keep loading, so do not rename sections or keys, and do not change the GUID.
+- **Weapon keys** can disappear in a game update. The hardpoint then loads empty.
+- **Cargo:** a preset stores the mount (`UnitCargo`), not the vehicles in it. The game keeps those only in `GameManager.aircraftCustomization`, for the current session.
+- **`UpdateWeapons` postfix saves `DEFAULT`:** code that changes the selectors must set `PresetIO.IsApplyingPreset`, otherwise it overwrites the last used loadout.
+- **MonoMod.Backports:** the game does not ship it. If a package change brings it in, `$"..."` strings compile against it and throw `FileNotFoundException` at runtime. After changing packages, `grep -c MonoMod.Backports NO_Loadouts/bin/check/NO_Loadouts.dll` must print 0.
+
+## Issue area labels
+
+- `area:core`: plugin code, csproj

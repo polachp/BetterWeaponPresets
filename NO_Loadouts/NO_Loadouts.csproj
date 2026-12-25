@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <!-- BepInEx.PluginInfoProps: AssemblyName is the plugin GUID (and config file name), Product the plugin name. -->
+    <AssemblyName>NO_Loadouts</AssemblyName>
+    <Product>NO_Loadouts</Product>
+    <Version>1.0.0</Version>
+    <RootNamespace>NO_Loadouts</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <DebugType>none</DebugType>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <RestoreAdditionalProjectSources>
+      https://api.nuget.org/v3/index.json;
+      https://nuget.bepinex.dev/v3/index.json;
+      https://nuget.samboy.dev/v3/index.json
+    </RestoreAdditionalProjectSources>
+
+    <GameDirectory Condition="'$(GameDirectory)' == ''">C:/Program Files (x86)/Steam/steamapps/common/Nuclear Option</GameDirectory>
+    <ManagedDirectory>$(GameDirectory)/NuclearOption_Data/Managed</ManagedDirectory>
+
+    <!-- The plain build deploys to the game. Check build: -p:OutputPath=bin/check/ -->
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <OutputPath>$(GameDirectory)/BepInEx/plugins/NO_Loadouts/</OutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BepInEx.Analyzers" Version="1.*" PrivateAssets="all" />
+    <PackageReference Include="BepInEx.Core" Version="5.*" />
+    <PackageReference Include="BepInEx.PluginInfoProps" Version="2.*" />
+  </ItemGroup>
+
+  <!-- Unity comes from the game too, so the build always matches the installed version. -->
+  <ItemGroup>
+    <Reference Include="$(ManagedDirectory)/UnityEngine*.dll" Private="false" />
+    <Reference Include="$(ManagedDirectory)/Assembly-CSharp.dll" Private="false" />
+    <Reference Include="$(ManagedDirectory)/Mirage.dll" Private="false" />
+    <Reference Include="$(ManagedDirectory)/Unity.TextMeshPro.dll" Private="false" />
+  </ItemGroup>
+
+</Project>
