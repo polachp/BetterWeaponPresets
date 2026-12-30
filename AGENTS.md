@@ -1,12 +1,12 @@
-# Better Weapon Presets: instructions for agents
+# NO_BetterWeaponPresets: instructions for agents
 
 BepInEx 5 / Harmony mod for the game Nuclear Option: a window with saved loadouts in the aircraft selection menu. `README.md` describes the features. Code and documents are in English.
 
-This is a fork. Issues and PRs belong to `polachp/BetterWeaponPresets` (`gh ... -R polachp/BetterWeaponPresets`), never to the upstream repos.
+This is a fork. Issues and PRs belong to `polachp/NO_BetterWeaponPresets` (`gh ... -R polachp/NO_BetterWeaponPresets`), never to the upstream repos.
 
 ## Layout
 
-- `BetterWeaponPresets/BetterWeaponPresets.csproj`: the only project. `AssemblyName` is also the plugin GUID and the config file name, `Product` is the displayed plugin name, `Version` is the only place with the version.
+- `BetterWeaponPresets/BetterWeaponPresets.csproj`: the only project. `BepInExPluginGuid` is the plugin GUID and the config file name and stays `BetterWeaponPresets`, `AssemblyName` is the DLL name, `Product` is the displayed plugin name, `Version` is the only place with the version.
 - `BetterWeaponPresets/Plugin.cs`: all the code.
   - `Plugin`: entry point, config, takeover of the old config file, `OnGUI`.
   - `MenuRefs`: access to private fields of the game's menu.
@@ -34,7 +34,7 @@ It resolves the game and Unity references from the installed game and writes onl
 
 ## Deploy
 
-The same command without `-p:OutputPath` writes `BepInEx/plugins/BetterWeaponPresets/BetterWeaponPresets.dll` in the game folder. The game must not be running, because it locks the DLL. Do not redirect the output with `GameDirectory`: the references are resolved from it.
+The same command without `-p:OutputPath` writes `BepInEx/plugins/NO_BetterWeaponPresets/NO_BetterWeaponPresets.dll` in the game folder. The game must not be running, because it locks the DLL. Do not redirect the output with `GameDirectory`: the references are resolved from it.
 
 ## Unattended agents must not
 
@@ -56,7 +56,7 @@ In-game testing is the owner's. Every PR lists what to test in the game and what
 - **`DEFAULT` section** is the `Last flown` loadout. Only a successful `Spawner.RequestSpawnAtAirbase` may write it, never loading a loadout or a change in the menu. The section name stays because of old config files.
 - **Game defaults:** `LoadoutSelector.LoadDefaults` prefers `GameManager.aircraftCustomization`, the player's last change in the menu. `PrepareGameDefault` removes that entry to get the real defaults. `Plugin.GAMEDEFAULT` marks them as active in the window, it is not a config section.
 - **IMGUI clicks:** set `_click` instead of acting directly. A click that changes the number of controls in the middle of an event makes IMGUI throw.
-- **MonoMod.Backports:** the game does not ship it. If a package change brings it in, `$"..."` strings compile against it and throw `FileNotFoundException` at runtime. After changing packages, `grep -c MonoMod.Backports BetterWeaponPresets/bin/check/BetterWeaponPresets.dll` must print 0.
+- **MonoMod.Backports:** the game does not ship it. If a package change brings it in, `$"..."` strings compile against it and throw `FileNotFoundException` at runtime. After changing packages, `grep -c MonoMod.Backports BetterWeaponPresets/bin/check/NO_BetterWeaponPresets.dll` must print 0.
 
 ## Docs to update with a behavior change
 
