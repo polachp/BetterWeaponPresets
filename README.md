@@ -1,4 +1,4 @@
-# Better Weapon Presets
+# NO_BetterWeaponPresets
 
 Save your weapon loadouts in Nuclear Option and load them with one click.
 
@@ -21,10 +21,12 @@ Targeting presets (`AUTO`, `AIR`, `GND`, `SAM`, `CUSTOM` in the TARGET SELECTION
 ## Installation
 
 1. Install [BepInEx 5](https://github.com/BepInEx/BepInEx) ([instructions](https://docs.google.com/document/d/16aRWcrkt89YEn9_THwe9Fxo7AYPLE9SYSab_Y929dvE)).
-2. Remove older versions of this mod from `BepInEx/plugins/`: `NO_Loadouts` and the original Loadout Presets. They change the same menu and do not work side by side.
-3. Put `BetterWeaponPresets.dll` into `BepInEx/plugins/BetterWeaponPresets/`. To get the DLL, see [Build](#build).
+2. Remove older versions of this mod from `BepInEx/plugins/`: the folders `BetterWeaponPresets` and `NO_Loadouts`, and the original Loadout Presets. They change the same menu and do not work side by side.
+3. Put `NO_BetterWeaponPresets.dll` into `BepInEx/plugins/NO_BetterWeaponPresets/`. To get the DLL, see [Build](#build).
 
 ## Keeping your old loadouts
+
+**From Better Weapon Presets (up to 1.3.0):** nothing to do. The config file is still `BepInEx/config/BetterWeaponPresets.cfg`.
 
 **From NO_Loadouts:** nothing to do. On the first start the mod copies `BepInEx/config/NO_Loadouts.cfg` to `BetterWeaponPresets.cfg`. The old file stays as it is and is not used any more.
 
@@ -56,11 +58,11 @@ To turn the mod off, press F1 (needs the Configuration Manager plugin) and switc
 - **Cargo containers:** a loadout stores only the container, not the vehicles inside it.
 - **Liveries:** a livery that your faction does not have is not applied.
 
-Report problems in the [issues](https://github.com/polachp/BetterWeaponPresets/issues).
+Report problems in the [issues](https://github.com/polachp/NO_BetterWeaponPresets/issues).
 
 ## Build
 
-`dotnet build BetterWeaponPresets/BetterWeaponPresets.csproj -c Release` builds against the installed game and deploys to `BepInEx/plugins/BetterWeaponPresets/BetterWeaponPresets.dll`. If the game is not in the default Steam folder, add `-p:GameDirectory="<path>"`.
+`dotnet build BetterWeaponPresets/BetterWeaponPresets.csproj -c Release` builds against the installed game and deploys to `BepInEx/plugins/NO_BetterWeaponPresets/NO_BetterWeaponPresets.dll`. If the game is not in the default Steam folder, add `-p:GameDirectory="<path>"`.
 
 To build without touching the game folder, add `-p:OutputPath=bin/check/`. The DLL is then in `BetterWeaponPresets/bin/check/`.
 

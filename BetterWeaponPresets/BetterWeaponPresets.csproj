@@ -2,10 +2,11 @@
 
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
-    <!-- BepInEx.PluginInfoProps: AssemblyName is the plugin GUID (and config file name), Product the plugin name. -->
-    <AssemblyName>BetterWeaponPresets</AssemblyName>
-    <Product>Better Weapon Presets</Product>
-    <Version>1.3.0</Version>
+    <!-- BepInEx.PluginInfoProps: BepInExPluginGuid is the plugin GUID and config file name (never change it), Product the plugin name. -->
+    <BepInExPluginGuid>BetterWeaponPresets</BepInExPluginGuid>
+    <AssemblyName>NO_BetterWeaponPresets</AssemblyName>
+    <Product>NO_BetterWeaponPresets</Product>
+    <Version>1.3.1</Version>
     <RootNamespace>BetterWeaponPresets</RootNamespace>
     <LangVersion>latest</LangVersion>
     <DebugType>none</DebugType>
@@ -21,7 +22,7 @@
 
     <!-- The plain build deploys to the game. Check build: -p:OutputPath=bin/check/ -->
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
-    <OutputPath>$(GameDirectory)/BepInEx/plugins/BetterWeaponPresets/</OutputPath>
+    <OutputPath>$(GameDirectory)/BepInEx/plugins/NO_BetterWeaponPresets/</OutputPath>
   </PropertyGroup>
 
   <ItemGroup>

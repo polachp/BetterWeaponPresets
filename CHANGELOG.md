@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1
+
+### Changed
+- The mod is called NO_BetterWeaponPresets (before: Better Weapon Presets), and so are its DLL and plugins folder. Delete the old folder `BepInEx/plugins/BetterWeaponPresets/`. The loadouts and settings stay in `BetterWeaponPresets.cfg`
+
 ## 1.3.0
 
 ### Changed
